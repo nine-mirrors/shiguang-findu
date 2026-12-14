@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PhotoUploader from './PhotoUploader.vue'
+import { getItemImageUrl } from '@/utils/image'
 
 const props = defineProps({
   item: {
@@ -23,35 +24,7 @@ const actionText = computed(() => {
   return itemType.value === 'found' ? '提交认领申请' : '提交线索'
 })
 
-const getFullImageUrl = url => {
-  if (!url) return ''
-  if (/^https?:\/\//.test(url)) return url
-
-  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
-
-  if (url.startsWith('/storage/')) return `${baseURL}${url}`
-  if (url.startsWith('storage/')) return `${baseURL}/${url}`
-
-  return `${baseURL}/storage/${url.startsWith('/') ? url.slice(1) : url}`
-}
-
-const itemImage = computed(() => {
-  let url = ''
-
-  if (props.item?.image) {
-    url = props.item.image
-  } else if (props.item?.image_url) {
-    url = props.item.image_url
-  } else if (Array.isArray(props.item?.images) && props.item.images.length) {
-    const firstImage = props.item.images[0]
-
-    url = typeof firstImage === 'string'
-      ? firstImage
-      : firstImage.image_url || firstImage.url || firstImage.path || ''
-  }
-
-  return getFullImageUrl(url)
-})
+const itemImage = computed(() => getItemImageUrl(props.item))
 
 const itemText = computed(() => {
   const text = `${props.item?.name || ''} ${props.item?.description || ''} ${props.item?.category?.name || props.item?.category || ''} ${props.item?.location || ''}`.toLowerCase()

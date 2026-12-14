@@ -7,6 +7,7 @@ import AppLoading from '@/components/AppLoading.vue'
 import { getCategoriesApi } from '@/api/category'
 import { getItemsApi } from '@/api/item'
 import { getFavoritesApi } from '@/api/favorite'
+import { normalizeCategories, normalizeFavoriteIds, normalizeItems } from '@/utils/normalizers'
 import { useUserStore } from '@/stores/user'
 
 const route = useRoute()
@@ -56,61 +57,6 @@ const categories = computed(() => {
 const pagedItems = computed(() => {
   return items.value.slice((page.value - 1) * pageSize, page.value * pageSize)
 })
-
-function normalizeCategories(res) {
-  const payload = res?.data || res
-  const list = payload?.list || payload?.data || payload?.items || payload || []
-
-  if (!Array.isArray(list)) return []
-
-  return list.map(item => {
-    if (typeof item === 'string') {
-      return {
-        id: item,
-        name: item
-      }
-    }
-
-    return {
-      id: item.id,
-      name: item.name
-    }
-  })
-}
-
-function normalizeItems(res) {
-  const payload = res?.data || res
-  const list = payload?.list || payload?.data || payload?.items || payload || []
-
-  return Array.isArray(list) ? list : []
-}
-
-function normalizeFavorites(res) {
-  const payload = res?.data || res
-  const list = payload?.list || payload?.data || payload?.items || payload || []
-
-  if (!Array.isArray(list)) return []
-
-  return list
-    .map(item => {
-      if (typeof item !== 'object' || item === null) {
-        return String(item)
-      }
-
-      return String(
-        item.item_id ||
-        item.itemId ||
-        item.lost_found_item_id ||
-        item.lostFoundItemId ||
-        item.item?.id ||
-        item.lost_found_item?.id ||
-        item.lostFoundItem?.id ||
-        item.id ||
-        ''
-      )
-    })
-    .filter(Boolean)
-}
 
 function buildParams() {
   const params = {
@@ -166,7 +112,7 @@ async function loadFavorites() {
 
   try {
     const res = await getFavoritesApi()
-    const ids = normalizeFavorites(res)
+    const ids = normalizeFavoriteIds(normalizeItems(res))
 
     favoriteIds.value = new Set(ids)
   } catch {

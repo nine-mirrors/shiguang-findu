@@ -28,7 +28,6 @@ const normalizeAnalytics = res => {
   const overview = payload.overview || {}
   const claimsByStatus = payload.claims_by_status || {}
   const itemsByStatus = payload.items_by_status || {}
-  const itemsByType = payload.items_by_type || {}
   const dailyTrendRaw = payload.daily_trend_last_7_days || {}
   const usersByVerification = payload.users_by_verification_level || {}
   const hotLocationsFromBackend = payload.hot_locations || payload.hotLocations || null

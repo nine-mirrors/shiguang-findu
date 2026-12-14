@@ -2,6 +2,15 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatDateTime } from '@/utils/format'
+import { normalizePagedList } from '@/utils/normalizers'
+import {
+  blacklistStatusText,
+  blacklistStatusType,
+  limitTypeText,
+  verifyStatusText,
+  verifyStatusType
+} from '@/constants/status'
+import { useActionGuard } from '@/composables/useActionGuard'
 import LineIcon from '@/components/LineIcon.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import {
@@ -29,7 +38,7 @@ const verifications = ref([])
 const loading = ref(false)
 const verifyLoading = ref(false)
 const submitLoading = ref(false)
-const actionLoading = ref(new Set())
+const { isActionLoading, runAction } = useActionGuard()
 
 const verifyStatus = ref('pending')
 const verifyLevel = ref('all')
@@ -46,11 +55,21 @@ const currentReleaseBlacklist = ref(null)
 const userSearchLoading = ref(false)
 const userSearchOptions = ref([])
 
+// 实名认证分页
+const verifyCurrentPage = ref(1)
+const verifyPageSize = ref(5)
+const verifyTotal = ref(0)
+const verifyServerPaged = ref(false)
+
 // 黑名单分页
 const blacklistCurrentPage = ref(1)
 const blacklistPageSize = ref(5)
+const blacklistTotal = ref(0)
+const blacklistServerPaged = ref(false)
 
 const paginatedBlacklists = computed(() => {
+  if (blacklistServerPaged.value) return blacklists.value
+
   const start = (blacklistCurrentPage.value - 1) * blacklistPageSize.value
   return blacklists.value.slice(start, start + blacklistPageSize.value)
 })
@@ -63,45 +82,6 @@ const form = reactive({
   expiresAt: '',
   isPermanent: true
 })
-
-const normalizeList = res => {
-  const payload = res?.data || res
-  const list = payload?.list || payload?.data || payload?.items || payload || []
-
-  return Array.isArray(list) ? list : []
-}
-
-const getActionKey = (scope, id) => `${scope}:${id || ''}`
-
-const isActionLoading = (scope, id) => {
-  return actionLoading.value.has(getActionKey(scope, id))
-}
-
-const setActionLoading = (scope, id, value) => {
-  const key = getActionKey(scope, id)
-  const next = new Set(actionLoading.value)
-
-  if (value) {
-    next.add(key)
-  } else {
-    next.delete(key)
-  }
-
-  actionLoading.value = next
-}
-
-const runAction = async (scope, id, task) => {
-  if (isActionLoading(scope, id)) return false
-
-  setActionLoading(scope, id, true)
-
-  try {
-    await task()
-    return true
-  } finally {
-    setActionLoading(scope, id, false)
-  }
-}
 
 const isDialogCancel = error => error === 'cancel' || error === 'close'
 
@@ -167,62 +147,7 @@ const getDisplayStatus = item => {
   return 'active'
 }
 
-const limitText = type => {
-  switch (type) {
-    case 'publish':
-      return '限制发布'
-    case 'claim':
-      return '限制认领'
-    case 'all':
-      return '限制全部'
-    default:
-      return '限制全部'
-  }
-}
-
-const blacklistStatusText = status => {
-  switch (status) {
-    case 'inactive':
-      return '已解除'
-    case 'expired':
-      return '已过期'
-    default:
-      return '限制中'
-  }
-}
-
-const blacklistStatusType = status => {
-  switch (status) {
-    case 'inactive':
-      return 'info'
-    case 'expired':
-      return 'warning'
-    default:
-      return 'danger'
-  }
-}
-
-const verifyStatusText = status => {
-  switch (status) {
-    case 'approved':
-      return '已通过'
-    case 'rejected':
-      return '已驳回'
-    default:
-      return '待审核'
-  }
-}
-
-const verifyStatusType = status => {
-  switch (status) {
-    case 'approved':
-      return 'success'
-    case 'rejected':
-      return 'danger'
-    default:
-      return 'warning'
-  }
-}
+const limitText = limitTypeText
 
 const verifyLevelText = level => {
   switch (level) {
@@ -248,7 +173,7 @@ const faceStatusText = status => {
 
 const verifyCounts = computed(() => {
   return {
-    total: verifications.value.length,
+    total: verifyServerPaged.value ? verifyTotal.value : verifications.value.length,
     pending: verifications.value.filter(item => getVerifyStatus(item) === 'pending').length,
     approved: verifications.value.filter(item => getVerifyStatus(item) === 'approved').length,
     rejected: verifications.value.filter(item => getVerifyStatus(item) === 'rejected').length
@@ -257,7 +182,7 @@ const verifyCounts = computed(() => {
 
 const blacklistCounts = computed(() => {
   return {
-    total: blacklists.value.length,
+    total: blacklistServerPaged.value ? blacklistTotal.value : blacklists.value.length,
     active: blacklists.value.filter(item => getDisplayStatus(item) === 'active').length,
     expired: blacklists.value.filter(item => getDisplayStatus(item) === 'expired').length,
     inactive: blacklists.value.filter(item => getDisplayStatus(item) === 'inactive').length
@@ -278,6 +203,21 @@ const filteredVerifications = computed(() => {
   })
 })
 
+const pagedVerifications = computed(() => {
+  if (verifyServerPaged.value) return filteredVerifications.value
+
+  const start = (verifyCurrentPage.value - 1) * verifyPageSize.value
+  return filteredVerifications.value.slice(start, start + verifyPageSize.value)
+})
+
+const verifyTotalCount = computed(() => {
+  return verifyServerPaged.value ? verifyTotal.value : filteredVerifications.value.length
+})
+
+const blacklistTotalCount = computed(() => {
+  return blacklistServerPaged.value ? blacklistTotal.value : blacklists.value.length
+})
+
 const verifyEmptyText = computed(() => {
   if (verifyStatus.value === 'pending') return '当前没有待审核的实名认证申请'
   if (verifyStatus.value === 'approved') return '当前没有已通过的实名认证申请'
@@ -291,12 +231,17 @@ const loadVerifications = async () => {
 
   try {
     const res = await getAdminVerificationsApi({
+      page: verifyCurrentPage.value,
+      page_size: verifyPageSize.value,
       status: verifyStatus.value === 'all' ? undefined : verifyStatus.value,
       level: verifyLevel.value === 'all' ? undefined : verifyLevel.value,
       keyword: verifyKeyword.value.trim() || undefined
     })
+    const paged = normalizePagedList(res, verifyCurrentPage.value, verifyPageSize.value)
 
-    verifications.value = normalizeList(res)
+    verifications.value = paged.list
+    verifyTotal.value = paged.total
+    verifyServerPaged.value = paged.serverPaged
   } finally {
     verifyLoading.value = false
   }
@@ -306,8 +251,15 @@ const loadBlacklists = async () => {
   loading.value = true
 
   try {
-    const res = await getAdminBlacklistsApi()
-    blacklists.value = normalizeList(res)
+    const res = await getAdminBlacklistsApi({
+      page: blacklistCurrentPage.value,
+      page_size: blacklistPageSize.value
+    })
+    const paged = normalizePagedList(res, blacklistCurrentPage.value, blacklistPageSize.value)
+
+    blacklists.value = paged.list
+    blacklistTotal.value = paged.total
+    blacklistServerPaged.value = paged.serverPaged
   } finally {
     loading.value = false
   }
@@ -496,9 +448,18 @@ watch(
 watch(
   () => [verifyStatus.value, verifyLevel.value],
   () => {
+    verifyCurrentPage.value = 1
     loadVerifications()
   }
 )
+
+watch(verifyCurrentPage, () => {
+  if (verifyServerPaged.value) loadVerifications()
+})
+
+watch(blacklistCurrentPage, () => {
+  if (blacklistServerPaged.value) loadBlacklists()
+})
 
 onMounted(load)
 </script>
@@ -561,9 +522,9 @@ onMounted(load)
         </section>
 
         <section v-else class="verify-list">
-          <EmptyState v-if="!filteredVerifications.length" title="暂无实名认证申请" :desc="verifyEmptyText" />
+          <EmptyState v-if="!verifyTotalCount" title="暂无实名认证申请" :desc="verifyEmptyText" />
 
-          <div v-for="item in filteredVerifications" :key="item.id" class="verify-row glass-card">
+          <div v-for="item in pagedVerifications" :key="item.id" class="verify-row glass-card">
             <LineIcon name="user-check" :tone="getVerifyStatus(item) === 'approved' ? 'green' : getVerifyStatus(item) === 'rejected' ? 'red' : 'orange'" />
 
             <div class="verify-main">
@@ -614,6 +575,16 @@ onMounted(load)
                 驳回
               </el-button>
             </div>
+          </div>
+
+          <div v-if="verifyTotalCount > verifyPageSize" class="pagination-bar">
+            <el-pagination
+              v-model:current-page="verifyCurrentPage"
+              :page-size="verifyPageSize"
+              :total="verifyTotalCount"
+              layout="prev, pager, next, jumper"
+              background
+            />
           </div>
         </section>
       </el-tab-pane>
@@ -911,11 +882,11 @@ onMounted(load)
         </div>
 
         <!-- 黑名单分页 -->
-        <div v-if="blacklists.length > blacklistPageSize" class="pagination-bar">
+        <div v-if="blacklistTotalCount > blacklistPageSize" class="pagination-bar">
           <el-pagination
             v-model:current-page="blacklistCurrentPage"
             :page-size="blacklistPageSize"
-            :total="blacklists.length"
+            :total="blacklistTotalCount"
             layout="prev, pager, next, jumper"
             background
           />

@@ -1,7 +1,10 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { formatDateTime } from '@/utils/format'
+import { normalizeCategories, normalizeList, normalizePagedList } from '@/utils/normalizers'
+import { disposalStatusText, disposalStatusTone } from '@/constants/status'
+import { useActionGuard } from '@/composables/useActionGuard'
 import LineIcon from '@/components/LineIcon.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppLoading from '@/components/AppLoading.vue'
@@ -37,7 +40,7 @@ const announcements = ref([])
 const disputes = ref([])
 const categories = ref([])
 const loading = ref(false)
-const actionLoading = ref(new Set())
+const { isActionLoading, runAction } = useActionGuard()
 
 // 分页
 const handoverPage = ref(1)
@@ -47,37 +50,12 @@ const disputePage = ref(1)
 const categoryPage = ref(1)
 const pageSize = ref(5)
 
-const getActionKey = (scope, id) => `${scope}:${id || ''}`
-
-const isActionLoading = (scope, id) => {
-  return actionLoading.value.has(getActionKey(scope, id))
-}
-
-const setActionLoading = (scope, id, value) => {
-  const key = getActionKey(scope, id)
-  const next = new Set(actionLoading.value)
-
-  if (value) {
-    next.add(key)
-  } else {
-    next.delete(key)
-  }
-
-  actionLoading.value = next
-}
-
-const runAction = async (scope, id, task) => {
-  if (isActionLoading(scope, id)) return false
-
-  setActionLoading(scope, id, true)
-
-  try {
-    await task()
-    return true
-  } finally {
-    setActionLoading(scope, id, false)
-  }
-}
+const storageTotal = ref(0)
+const announcementTotal = ref(0)
+const disputeTotal = ref(0)
+const storageServerPaged = ref(false)
+const announcementServerPaged = ref(false)
+const disputeServerPaged = ref(false)
 
 const categoryDialog = ref(false)
 const categoryTarget = ref(null)
@@ -114,13 +92,6 @@ const unresolvedDisputeCount = computed(() => {
   return disputes.value.filter(item => item.status !== 'resolved').length
 })
 
-const normalizeList = res => {
-  const payload = res?.data || res
-  const list = payload?.list || payload?.data || payload?.items || payload || []
-
-  return Array.isArray(list) ? list : []
-}
-
 const normalizeHandovers = list => {
   return list.filter(item => ['approved', 'handover_pending'].includes(item.status))
 }
@@ -144,46 +115,66 @@ const getDisputeItem = dispute => dispute.item || dispute.lost_found_item || dis
 const getDisputeClaimantName = dispute => dispute.claimantName || dispute.claimant_name || dispute.user?.name || dispute.user?.username || '申请人'
 const getDisputeCreatedAt = dispute => formatDateTime(dispute.createdAt || dispute.created_at || '')
 
-const statusText = status => {
-  switch (status) {
-    case 'transferred':
-      return '已移交'
-    case 'near_expired':
-      return '临近到期'
-    case 'overdue':
-      return '已滞留'
-    default:
-      return '正常保管'
-  }
-}
-
-const statusTone = status => {
-  switch (status) {
-    case 'near_expired':
-      return 'orange'
-    case 'transferred':
-      return 'green'
-    default:
-      return 'blue'
-  }
-}
+const statusText = disposalStatusText
+const statusTone = disposalStatusTone
 
 const loadCategories = async () => {
   try {
     const res = await getCategoriesApi()
-    const list = normalizeList(res)
-    categories.value = list.map(item => {
-      if (typeof item === 'string') return { id: item, name: item, sort: 0 }
-      return { id: item.id, name: item.name, sort: item.sort ?? 0 }
-    }).sort((a, b) => a.sort - b.sort)
+
+    categories.value = normalizeCategories(res).sort((a, b) => a.sort - b.sort)
   } catch {
     categories.value = []
   }
 }
 
-const paginatedList = (list, page) => {
+const paginatedList = (list, page, serverPaged = false) => {
+  if (serverPaged) return list
+
   const start = (page - 1) * pageSize.value
   return list.slice(start, start + pageSize.value)
+}
+
+const loadHandovers = async () => {
+  const res = await getAdminClaimsApi()
+
+  handovers.value = normalizeHandovers(normalizeList(res))
+}
+
+const loadStorage = async () => {
+  const res = await getAdminOverdueItemsApi({
+    page: storagePage.value,
+    page_size: pageSize.value
+  })
+  const paged = normalizePagedList(res, storagePage.value, pageSize.value)
+
+  storageRows.value = paged.list
+  storageTotal.value = paged.total
+  storageServerPaged.value = paged.serverPaged
+}
+
+const loadAnnouncements = async () => {
+  const res = await getAnnouncementsApi({
+    page: announcementPage.value,
+    page_size: pageSize.value
+  })
+  const paged = normalizePagedList(res, announcementPage.value, pageSize.value)
+
+  announcements.value = paged.list
+  announcementTotal.value = paged.total
+  announcementServerPaged.value = paged.serverPaged
+}
+
+const loadDisputes = async () => {
+  const res = await getDisputesApi({
+    page: disputePage.value,
+    page_size: pageSize.value
+  })
+  const paged = normalizePagedList(res, disputePage.value, pageSize.value)
+
+  disputes.value = paged.list
+  disputeTotal.value = paged.total
+  disputeServerPaged.value = paged.serverPaged
 }
 
 const load = async () => {
@@ -191,17 +182,12 @@ const load = async () => {
   pageLoading.value = true
 
   try {
-    const [claimRes, storageRes, announcementRes, disputeRes] = await Promise.all([
-      getAdminClaimsApi(),
-      getAdminOverdueItemsApi(),
-      getAnnouncementsApi(),
-      getDisputesApi()
+    await Promise.all([
+      loadHandovers(),
+      loadStorage(),
+      loadAnnouncements(),
+      loadDisputes()
     ])
-
-    handovers.value = normalizeHandovers(normalizeList(claimRes))
-    storageRows.value = normalizeList(storageRes)
-    announcements.value = normalizeList(announcementRes)
-    disputes.value = normalizeList(disputeRes)
   } catch {
     ElMessage.error('加载运营数据失败')
   } finally {
@@ -209,6 +195,20 @@ const load = async () => {
     pageLoading.value = false
   }
 }
+
+const storageTotalCount = computed(() => (storageServerPaged.value ? storageTotal.value : storageRows.value.length))
+const announcementTotalCount = computed(() => (announcementServerPaged.value ? announcementTotal.value : announcements.value.length))
+const disputeTotalCount = computed(() => (disputeServerPaged.value ? disputeTotal.value : disputes.value.length))
+
+watch(storagePage, () => {
+  if (storageServerPaged.value) loadStorage()
+})
+watch(announcementPage, () => {
+  if (announcementServerPaged.value) loadAnnouncements()
+})
+watch(disputePage, () => {
+  if (disputeServerPaged.value) loadDisputes()
+})
 
 const openCategoryDialog = (category = null) => {
   categoryTarget.value = category
@@ -461,7 +461,7 @@ onMounted(() => {
         <section class="ops-list">
           <EmptyState v-if="!loading && !storageRows.length" title="暂无滞留物品" desc="超过保管期仍无人认领的物品会进入这里处理。" />
 
-          <div v-for="row in paginatedList(storageRows, storagePage)" :key="row.id" class="ops-row glass-card">
+          <div v-for="row in paginatedList(storageRows, storagePage, storageServerPaged)" :key="row.id" class="ops-row glass-card">
             <LineIcon name="package" :tone="statusTone(getDisposalStatus(row))" />
 
             <div>
@@ -480,11 +480,11 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-if="storageRows.length > pageSize" class="pagination-bar">
+          <div v-if="storageTotalCount > pageSize" class="pagination-bar">
             <el-pagination
               v-model:current-page="storagePage"
               :page-size="pageSize"
-              :total="storageRows.length"
+              :total="storageTotalCount"
               layout="prev, pager, next, jumper"
               background
             />
@@ -520,7 +520,7 @@ onMounted(() => {
         <section class="ops-list after">
           <EmptyState v-if="!loading && !announcements.length" title="暂无公告" desc="发布平台公告后，会在这里展示公告记录。" />
 
-          <div v-for="item in paginatedList(announcements, announcementPage)" :key="item.id" class="ops-row glass-card">
+          <div v-for="item in paginatedList(announcements, announcementPage, announcementServerPaged)" :key="item.id" class="ops-row glass-card">
             <LineIcon name="megaphone" tone="blue" />
 
             <div>
@@ -535,11 +535,11 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-if="announcements.length > pageSize" class="pagination-bar">
+          <div v-if="announcementTotalCount > pageSize" class="pagination-bar">
             <el-pagination
               v-model:current-page="announcementPage"
               :page-size="pageSize"
-              :total="announcements.length"
+              :total="announcementTotalCount"
               layout="prev, pager, next, jumper"
               background
             />
@@ -551,7 +551,7 @@ onMounted(() => {
         <section class="ops-list">
           <EmptyState v-if="!loading && !disputes.length" title="暂无争议记录" desc="认领过程发生争议或领错归还时，会进入这里处理。" />
 
-          <div v-for="item in paginatedList(disputes, disputePage)" :key="item.id" class="ops-row glass-card">
+          <div v-for="item in paginatedList(disputes, disputePage, disputeServerPaged)" :key="item.id" class="ops-row glass-card">
             <LineIcon name="alert" :tone="item.status === 'resolved' ? 'green' : 'red'" />
 
             <div>
@@ -572,11 +572,11 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-if="disputes.length > pageSize" class="pagination-bar">
+          <div v-if="disputeTotalCount > pageSize" class="pagination-bar">
             <el-pagination
               v-model:current-page="disputePage"
               :page-size="pageSize"
-              :total="disputes.length"
+              :total="disputeTotalCount"
               layout="prev, pager, next, jumper"
               background
             />

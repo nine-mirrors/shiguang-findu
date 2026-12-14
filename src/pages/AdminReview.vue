@@ -1,9 +1,18 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ElImageViewer } from 'element-plus'
 import { formatDateTime } from '@/utils/format'
+import { getItemImageUrl, resolveStorageUrl } from '@/utils/image'
+import { normalizePagedList } from '@/utils/normalizers'
+import { debounce } from '@/utils/debounce'
+import {
+  auditStatusText,
+  auditStatusType,
+  claimStatusText,
+  claimStatusType,
+  claimTypeText
+} from '@/constants/status'
+import { useActionGuard } from '@/composables/useActionGuard'
 import LineIcon from '@/components/LineIcon.vue'
 import AppLoading from '@/components/AppLoading.vue'
 import {
@@ -21,8 +30,6 @@ const props = defineProps({
     default: 'items'
   }
 })
-
-const router = useRouter()
 
 const active = ref(props.tab || 'items')
 const loading = ref(false)
@@ -52,7 +59,7 @@ const disputeDialog = ref(false)
 const disputeReason = ref('')
 const currentDisputeClaim = ref(null)
 const disputeLoading = ref(false)
-const actionLoading = ref(new Set())
+const { isActionLoading, runAction } = useActionGuard()
 
 const itemDetailDialog = ref(false)
 const currentItemDetail = ref(null)
@@ -60,78 +67,9 @@ const itemDetailImages = ref([])
 const imageViewerVisible = ref(false)
 const imageViewerIndex = ref(0)
 
-const normalizeList = res => {
-  const payload = res?.data || res
-  const list = payload?.list || payload?.data || payload?.items || payload || []
-
-  return Array.isArray(list) ? list : []
-}
-
-const getActionKey = (scope, id) => `${scope}:${id || ''}`
-
-const isActionLoading = (scope, id) => {
-  return actionLoading.value.has(getActionKey(scope, id))
-}
-
-const setActionLoading = (scope, id, value) => {
-  const key = getActionKey(scope, id)
-  const next = new Set(actionLoading.value)
-
-  if (value) {
-    next.add(key)
-  } else {
-    next.delete(key)
-  }
-
-  actionLoading.value = next
-}
-
-const runAction = async (scope, id, task) => {
-  if (isActionLoading(scope, id)) return false
-
-  setActionLoading(scope, id, true)
-
-  try {
-    await task()
-    return true
-  } finally {
-    setActionLoading(scope, id, false)
-  }
-}
-
-const isDialogCancel = error => error === 'cancel' || error === 'close'
-
-const getFullImageUrl = url => {
-  if (!url) return ''
-  if (/^https?:\/\//.test(url)) return url
-
-  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
-
-  if (url.startsWith('/storage/')) return `${baseURL}${url}`
-  if (url.startsWith('storage/')) return `${baseURL}/${url}`
-
-  return `${baseURL}/storage/${url.startsWith('/') ? url.slice(1) : url}`
-}
-
 const getAuditStatus = item => item.auditStatus || item.audit_status || 'pending'
 
-const getImage = item => {
-  let url = ''
-
-  if (item.image) {
-    url = item.image
-  } else if (item.image_url) {
-    url = item.image_url
-  } else if (Array.isArray(item.images) && item.images.length) {
-    const firstImage = item.images[0]
-
-    url = typeof firstImage === 'string'
-      ? firstImage
-      : firstImage.image_url || firstImage.url || firstImage.path || ''
-  }
-
-  return getFullImageUrl(url)
-}
+const getImage = item => getItemImageUrl(item)
 
 const getCategoryName = item => {
   if (typeof item.category === 'string') return item.category
@@ -144,19 +82,8 @@ const getHappenTime = item => formatDateTime(item.happenTime || item.happen_time
 const getUserId = item => item.userId || item.user_id || item.user?.id || '-'
 const isValuable = item => Boolean(item.isValuable ?? item.is_valuable)
 
-const auditText = status => {
-  if (status === 'approved') return '已通过'
-  if (status === 'rejected') return '已拒绝'
-
-  return '待审核'
-}
-
-const auditType = status => {
-  if (status === 'approved') return 'success'
-  if (status === 'rejected') return 'danger'
-
-  return 'warning'
-}
+const auditText = auditStatusText
+const auditType = auditStatusType
 
 const getClaimItem = claim => claim.item || claim.lost_found_item || claim.lostFoundItem || null
 const getClaimType = claim => claim.claimType || claim.claim_type || 'claim'
@@ -166,28 +93,7 @@ const getClaimCreatedAt = claim => formatDateTime(claim.createdAt || claim.creat
 const getClaimDeliveryAddress = claim => claim.deliveryAddress || claim.delivery_address || ''
 const getClaimAuditReason = claim => claim.auditReason || claim.audit_reason || claim.reject_reason || ''
 
-const claimTypeText = type => {
-  if (type === 'wrong_return') return '领错归还'
-  if (type === 'clue') return '线索提交'
-
-  return '认领申请'
-}
-
-const claimStatusText = status => {
-  if (['approved', 'handover_pending'].includes(status)) return '待交接'
-  if (status === 'completed') return '已完成'
-  if (status === 'rejected') return '已拒绝'
-  if (status === 'wrong_return_pending') return '归还待审核'
-
-  return '待核验'
-}
-
-const claimStatusType = status => {
-  if (['approved', 'handover_pending', 'completed'].includes(status)) return 'success'
-  if (status === 'rejected') return 'danger'
-
-  return 'warning'
-}
+const isDialogCancel = error => error === 'cancel' || error === 'close'
 
 const itemPendingCount = computed(() => items.value.filter(item => getAuditStatus(item) === 'pending').length)
 const itemApprovedCount = computed(() => items.value.filter(item => getAuditStatus(item) === 'approved').length)
@@ -196,73 +102,70 @@ const itemRejectedCount = computed(() => items.value.filter(item => getAuditStat
 const claimPendingCount = computed(() => claims.value.filter(claim => claim.status === 'pending').length)
 const claimHandoverCount = computed(() => claims.value.filter(claim => ['approved', 'handover_pending'].includes(claim.status)).length)
 const claimRejectedCount = computed(() => claims.value.filter(claim => claim.status === 'rejected').length)
-const claimCompletedCount = computed(() => claims.value.filter(claim => claim.status === 'completed').length)
+
+const itemTotal = ref(0)
+const claimTotal = ref(0)
+const itemServerPaged = ref(false)
+const claimServerPaged = ref(false)
+
+const filterItems = list => {
+  const kw = keyword.value.trim().toLowerCase()
+  const source = itemFilter.value === 'all'
+    ? list
+    : list.filter(item => getAuditStatus(item) === itemFilter.value)
+
+  if (!kw) return source
+
+  return source.filter(item => {
+    return `${item.name || ''}${item.location || ''}${item.description || ''}`.toLowerCase().includes(kw)
+  })
+}
+
+const filterClaims = list => {
+  const kw = keyword.value.trim().toLowerCase()
+  const source = list.filter(claim => {
+    if (claimFilter.value === 'all') return true
+    if (claimFilter.value === 'handover') return ['approved', 'handover_pending'].includes(claim.status)
+
+    return claim.status === claimFilter.value
+  })
+
+  if (!kw) return source
+
+  return source.filter(claim => {
+    const item = getClaimItem(claim)
+    return `${item?.name || ''}${getClaimProofText(claim) || ''}${claim.phone || ''}`.toLowerCase().includes(kw)
+  })
+}
 
 const filteredItems = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
+  const result = filterItems(items.value)
 
-  const source = itemFilter.value === 'all'
-    ? items.value
-    : items.value.filter(item => getAuditStatus(item) === itemFilter.value)
+  if (itemServerPaged.value) return result
 
-  let result = source
-  if (kw) {
-    result = source.filter(item => {
-      return `${item.name || ''}${item.location || ''}${item.description || ''}`.toLowerCase().includes(kw)
-    })
-  }
-
-  // 分页
   const start = (itemPage.value - 1) * pageSize.value
   return result.slice(start, start + pageSize.value)
 })
 
 const filteredItemsTotal = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
-  const source = itemFilter.value === 'all'
-    ? items.value
-    : items.value.filter(item => getAuditStatus(item) === itemFilter.value)
-  if (!kw) return source.length
-  return source.filter(item => {
-    return `${item.name || ''}${item.location || ''}${item.description || ''}`.toLowerCase().includes(kw)
-  }).length
+  if (itemServerPaged.value) return itemTotal.value
+
+  return filterItems(items.value).length
 })
 
 const filteredClaims = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
+  const result = filterClaims(claims.value)
 
-  const source = claims.value.filter(claim => {
-    if (claimFilter.value === 'all') return true
-    if (claimFilter.value === 'handover') return ['approved', 'handover_pending'].includes(claim.status)
+  if (claimServerPaged.value) return result
 
-    return claim.status === claimFilter.value
-  })
-
-  let result = source
-  if (kw) {
-    result = source.filter(claim => {
-      const item = getClaimItem(claim)
-      return `${item?.name || ''}${getClaimProofText(claim) || ''}${claim.phone || ''}`.toLowerCase().includes(kw)
-    })
-  }
-
-  // 分页
   const start = (claimPage.value - 1) * pageSize.value
   return result.slice(start, start + pageSize.value)
 })
 
 const filteredClaimsTotal = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
-  const source = claims.value.filter(claim => {
-    if (claimFilter.value === 'all') return true
-    if (claimFilter.value === 'handover') return ['approved', 'handover_pending'].includes(claim.status)
-    return claim.status === claimFilter.value
-  })
-  if (!kw) return source.length
-  return source.filter(claim => {
-    const item = getClaimItem(claim)
-    return `${item?.name || ''}${getClaimProofText(claim) || ''}${claim.phone || ''}`.toLowerCase().includes(kw)
-  }).length
+  if (claimServerPaged.value) return claimTotal.value
+
+  return filterClaims(claims.value).length
 })
 
 const emptyText = computed(() => {
@@ -294,13 +197,33 @@ const emptyText = computed(() => {
 })
 
 const loadItems = async () => {
-  const res = await getAdminItemsApi()
-  items.value = normalizeList(res)
+  const res = await getAdminItemsApi({
+    page: itemPage.value,
+    page_size: pageSize.value,
+    audit_status: itemFilter.value === 'all' ? undefined : itemFilter.value,
+    keyword: keyword.value.trim() || undefined
+  })
+  const paged = normalizePagedList(res, itemPage.value, pageSize.value)
+
+  items.value = paged.list
+  itemServerPaged.value = paged.serverPaged
+  itemTotal.value = paged.total
 }
 
 const loadClaims = async () => {
-  const res = await getAdminClaimsApi()
-  claims.value = normalizeList(res)
+  const res = await getAdminClaimsApi({
+    page: claimPage.value,
+    page_size: pageSize.value,
+    status: claimFilter.value === 'all'
+      ? undefined
+      : claimFilter.value === 'handover' ? 'handover_pending' : claimFilter.value,
+    keyword: keyword.value.trim() || undefined
+  })
+  const paged = normalizePagedList(res, claimPage.value, pageSize.value)
+
+  claims.value = paged.list
+  claimServerPaged.value = paged.serverPaged
+  claimTotal.value = paged.total
 }
 
 const load = async () => {
@@ -478,13 +401,13 @@ const getItemImages = item => {
 
   if (Array.isArray(item.images) && item.images.length) {
     return item.images.map(img => {
-      if (typeof img === 'string') return getFullImageUrl(img)
-      return getFullImageUrl(img.image_url || img.url || img.path || '')
+      if (typeof img === 'string') return resolveStorageUrl(img)
+      return resolveStorageUrl(img.image_url || img.url || img.path || '')
     }).filter(Boolean)
   }
 
   const singleUrl = item.image || item.image_url || ''
-  return singleUrl ? [getFullImageUrl(singleUrl)] : []
+  return singleUrl ? [resolveStorageUrl(singleUrl)] : []
 }
 
 const openDispute = claim => {
@@ -529,6 +452,31 @@ watch(
   }
 )
 
+const reloadItems = debounce(() => {
+  if (itemPage.value === 1) {
+    loadItems()
+  } else {
+    itemPage.value = 1
+  }
+})
+
+const reloadClaims = debounce(() => {
+  if (claimPage.value === 1) {
+    loadClaims()
+  } else {
+    claimPage.value = 1
+  }
+})
+
+watch([itemFilter, keyword], reloadItems)
+watch([claimFilter, keyword], reloadClaims)
+watch(itemPage, () => {
+  if (itemServerPaged.value) loadItems()
+})
+watch(claimPage, () => {
+  if (claimServerPaged.value) loadClaims()
+})
+
 onMounted(load)
 </script>
 
@@ -541,22 +489,22 @@ onMounted(load)
         <div class="review-overview">
           <button type="button" :class="{ active: itemFilter === 'all' }" @click="itemFilter = 'all'">
             <b>{{ items.length }}</b>
-            <span>全部信息</span>
+            <span>{{ itemServerPaged ? '本页信息' : '全部信息' }}</span>
           </button>
 
           <button type="button" :class="{ active: itemFilter === 'pending' }" @click="itemFilter = 'pending'">
             <b>{{ itemPendingCount }}</b>
-            <span>待审核信息</span>
+            <span>{{ itemServerPaged ? '本页待审核' : '待审核信息' }}</span>
           </button>
 
           <button type="button" :class="{ active: itemFilter === 'approved' }" @click="itemFilter = 'approved'">
             <b>{{ itemApprovedCount }}</b>
-            <span>已通过信息</span>
+            <span>{{ itemServerPaged ? '本页已通过' : '已通过信息' }}</span>
           </button>
 
           <button type="button" :class="{ active: itemFilter === 'rejected' }" @click="itemFilter = 'rejected'">
             <b>{{ itemRejectedCount }}</b>
-            <span>已拒绝信息</span>
+            <span>{{ itemServerPaged ? '本页已拒绝' : '已拒绝信息' }}</span>
           </button>
         </div>
 
@@ -656,22 +604,22 @@ onMounted(load)
         <div class="review-overview">
           <button type="button" :class="{ active: claimFilter === 'all' }" @click="claimFilter = 'all'">
             <b>{{ claims.length }}</b>
-            <span>全部申请</span>
+            <span>{{ claimServerPaged ? '本页申请' : '全部申请' }}</span>
           </button>
 
           <button type="button" :class="{ active: claimFilter === 'pending' }" @click="claimFilter = 'pending'">
             <b>{{ claimPendingCount }}</b>
-            <span>待核验申请</span>
+            <span>{{ claimServerPaged ? '本页待核验' : '待核验申请' }}</span>
           </button>
 
           <button type="button" :class="{ active: claimFilter === 'handover' }" @click="claimFilter = 'handover'">
             <b>{{ claimHandoverCount }}</b>
-            <span>待交接申请</span>
+            <span>{{ claimServerPaged ? '本页待交接' : '待交接申请' }}</span>
           </button>
 
           <button type="button" :class="{ active: claimFilter === 'rejected' }" @click="claimFilter = 'rejected'">
             <b>{{ claimRejectedCount }}</b>
-            <span>已拒绝申请</span>
+            <span>{{ claimServerPaged ? '本页已拒绝' : '已拒绝申请' }}</span>
           </button>
         </div>
 

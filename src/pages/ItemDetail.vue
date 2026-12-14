@@ -6,6 +6,9 @@ import { getItemDetailApi, getItemsApi } from '@/api/item'
 import { getFavoritesApi, addFavoriteApi, removeFavoriteApi } from '@/api/favorite'
 import { findSimilarItems } from '@/utils/match'
 import { formatDateTime } from '@/utils/format'
+import { getItemImageUrl } from '@/utils/image'
+import { normalizeFavorites, normalizeItem, normalizeItems } from '@/utils/normalizers'
+import { itemStatusText } from '@/constants/status'
 import { useUserStore } from '@/stores/user'
 import StatusTimeline from '@/components/StatusTimeline.vue'
 import ItemCard from '@/components/ItemCard.vue'
@@ -38,35 +41,7 @@ const itemCategory = computed(() => {
   return item.value?.category_name || '其他'
 })
 
-const getFullImageUrl = url => {
-  if (!url) return ''
-  if (/^https?:\/\//.test(url)) return url
-
-  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
-
-  if (url.startsWith('/storage/')) return `${baseURL}${url}`
-  if (url.startsWith('storage/')) return `${baseURL}/${url}`
-
-  return `${baseURL}/storage/${url.startsWith('/') ? url.slice(1) : url}`
-}
-
-const itemImage = computed(() => {
-  let url = ''
-
-  if (item.value?.image) {
-    url = item.value.image
-  } else if (item.value?.image_url) {
-    url = item.value.image_url
-  } else if (Array.isArray(item.value?.images) && item.value.images.length) {
-    const firstImage = item.value.images[0]
-
-    url = typeof firstImage === 'string'
-      ? firstImage
-      : firstImage.image_url || firstImage.url || firstImage.path || ''
-  }
-
-  return getFullImageUrl(url)
-})
+const itemImage = computed(() => getItemImageUrl(item.value))
 
 const itemTime = computed(() => {
   const raw = item.value?.happenTime || item.value?.happen_time || item.value?.created_at || ''
@@ -77,23 +52,7 @@ const hasPhoto = computed(() => {
   return Boolean(itemImage.value)
 })
 
-const statusText = computed(() => {
-  const status = item.value?.status
-
-  if (['done', 'completed'].includes(status)) {
-    return itemType.value === 'lost' ? '已找回' : '已认领'
-  }
-
-  if (status === 'claiming') {
-    return '认领中'
-  }
-
-  if (status === 'closed') {
-    return '已关闭'
-  }
-
-  return itemType.value === 'lost' ? '寻找中' : '待认领'
-})
+const statusText = computed(() => itemStatusText(item.value?.status, itemType.value))
 
 const actionText = computed(() => {
   return itemType.value === 'found' ? '我要认领' : '我有线索'
@@ -106,26 +65,6 @@ const maskedContact = computed(() => {
     .replace(/(\d{3})\d{4}(\d{4})/g, '$1****$2')
     .replace(/([A-Za-z0-9._%+-]{2})[A-Za-z0-9._%+-]*(@[A-Za-z0-9.-]+)/g, '$1***$2')
 })
-
-function normalizeItem(res) {
-  const payload = res?.data || res
-
-  return payload?.item || payload || null
-}
-
-function normalizeItems(res) {
-  const payload = res?.data || res
-  const list = payload?.list || payload?.data || payload?.items || payload || []
-
-  return Array.isArray(list) ? list : []
-}
-
-function normalizeFavorites(res) {
-  const payload = res?.data || res
-  const list = payload?.list || payload?.data || payload?.items || payload || []
-
-  return Array.isArray(list) ? list : []
-}
 
 async function loadSimilar() {
   const res = await getItemsApi({
@@ -204,11 +143,6 @@ async function toggleFav() {
 function openPreview(src) {
   previewImage.value = src
   previewVisible.value = true
-}
-
-function closePreview() {
-  previewVisible.value = false
-  previewImage.value = ''
 }
 
 onMounted(load)

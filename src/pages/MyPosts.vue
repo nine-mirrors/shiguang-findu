@@ -3,8 +3,21 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getMyItemsApi, updateItemStatusApi, deleteItemApi } from '@/api/item'
-import { getMyClaimsApi, createClaimApi } from '@/api/claim'
+import { getMyClaimsApi } from '@/api/claim'
 import { formatDateTime } from '@/utils/format'
+import { normalizeList } from '@/utils/normalizers'
+import {
+  auditStatusText,
+  auditStatusType,
+  claimMethodText,
+  claimMethodType,
+  claimStatusText,
+  claimStatusType,
+  claimTypeText,
+  myItemStatusText,
+  myItemStatusType
+} from '@/constants/status'
+import { useActionGuard } from '@/composables/useActionGuard'
 import StatCard from '@/components/StatCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppLoading from '@/components/AppLoading.vue'
@@ -16,34 +29,10 @@ const claims = ref([])
 const loading = ref(false)
 const activeTab = ref(route.query.tab === 'claims' ? 'claims' : 'posts')
 
-const wrongReturnDialog = ref(false)
-const wrongReturnForm = ref({
-  claimId: '',
-  itemId: '',
-  reason: '',
-  phone: ''
-})
-const wrongReturnLoading = ref(false)
-const itemActionLoading = ref(new Set())
+const { isActionLoading, setActionLoading } = useActionGuard()
 
-const getItemActionKey = (action, item) => `${action}:${item?.id || ''}`
-
-const isItemActionLoading = (action, item) => {
-  return itemActionLoading.value.has(getItemActionKey(action, item))
-}
-
-const setItemActionLoading = (action, item, value) => {
-  const key = getItemActionKey(action, item)
-  const next = new Set(itemActionLoading.value)
-
-  if (value) {
-    next.add(key)
-  } else {
-    next.delete(key)
-  }
-
-  itemActionLoading.value = next
-}
+const isItemActionLoading = (action, item) => isActionLoading(action, item?.id)
+const setItemActionLoading = (action, item, value) => setActionLoading(action, item?.id, value)
 
 const doneCount = computed(() => {
   const completedItems = items.value.filter(item => ['done', 'completed', 'closed'].includes(item.status)).length
@@ -51,13 +40,6 @@ const doneCount = computed(() => {
 
   return completedItems + completedClaims
 })
-
-const normalizeList = res => {
-  const payload = res?.data || res
-  const list = payload?.list || payload?.data || payload?.items || payload || []
-
-  return Array.isArray(list) ? list : []
-}
 
 const getCategoryName = item => {
   if (typeof item.category === 'string') return item.category
@@ -78,58 +60,10 @@ const getClaimCreatedAt = claim => formatDateTime(claim.createdAt || claim.creat
 const getClaimDeliveryAddress = claim => claim.deliveryAddress || claim.delivery_address || ''
 const getClaimAuditReason = claim => claim.auditReason || claim.audit_reason || claim.reject_reason || ''
 
-const auditText = status => {
-  if (status === 'approved') return '已通过'
-  if (status === 'rejected') return '已拒绝'
-
-  return '待审核'
-}
-
-const auditType = status => {
-  if (status === 'approved') return 'success'
-  if (status === 'rejected') return 'danger'
-
-  return 'warning'
-}
-
-const itemStatusText = status => {
-  if (['done', 'completed', 'closed'].includes(status)) return '已完成'
-  if (status === 'claiming') return '认领中'
-
-  return '进行中'
-}
-
-const itemStatusType = status => {
-  if (['done', 'completed', 'closed'].includes(status)) return 'success'
-
-  return 'warning'
-}
-
-const claimTypeText = type => {
-  if (type === 'wrong_return') return '领错归还'
-  if (type === 'clue') return '线索提交'
-
-  return '认领申请'
-}
-
-const claimMethodText = method => method === 'delivery' ? '邮寄申请' : '线下领取'
-const claimMethodType = method => method === 'delivery' ? 'warning' : 'success'
-
-const claimStatusText = status => {
-  if (['approved', 'handover_pending'].includes(status)) return '待交接'
-  if (status === 'completed') return '已完成'
-  if (status === 'rejected') return '已拒绝'
-  if (status === 'wrong_return_pending') return '归还待审核'
-
-  return '待核验'
-}
-
-const claimStatusType = status => {
-  if (['approved', 'handover_pending', 'completed'].includes(status)) return 'success'
-  if (status === 'rejected') return 'danger'
-
-  return 'warning'
-}
+const auditText = auditStatusText
+const auditType = auditStatusType
+const itemStatusText = myItemStatusText
+const itemStatusType = myItemStatusType
 
 const shouldShowIdentityNote = claim => {
   return getClaimType(claim) === 'claim' && ['approved', 'handover_pending'].includes(claim.status)
@@ -141,59 +75,6 @@ const shouldShowRejectReason = claim => {
 
 const canWrongReturn = claim => {
   return getClaimType(claim) === 'claim' && claim.status === 'completed'
-}
-
-const openWrongReturn = claim => {
-  if (!canWrongReturn(claim)) {
-    ElMessage.warning('只有已完成的认领申请才能发起领错归还')
-    return
-  }
-  wrongReturnForm.value = {
-    claimId: claim.id,
-    itemId: getClaimItem(claim)?.id || '',
-    reason: '',
-    phone: ''
-  }
-  wrongReturnDialog.value = true
-}
-
-const submitWrongReturn = async () => {
-  if (wrongReturnLoading.value) return
-
-  if (!wrongReturnForm.value.reason.trim()) {
-    ElMessage.warning('请填写归还原因')
-    return
-  }
-
-  if (!wrongReturnForm.value.phone.trim()) {
-    ElMessage.warning('请填写联系电话')
-    return
-  }
-
-  const phoneRegex = /^1[3-9]\d{9}$/
-  if (!phoneRegex.test(wrongReturnForm.value.phone.trim())) {
-    ElMessage.warning('请输入有效的11位手机号码')
-    return
-  }
-
-  wrongReturnLoading.value = true
-  try {
-    await createClaimApi({
-      itemId: wrongReturnForm.value.itemId,
-      claimType: 'wrong_return',
-      proofText: wrongReturnForm.value.reason,
-      pickupMethod: 'offline',
-      phone: wrongReturnForm.value.phone.trim()
-    })
-    ElMessage.success('领错归还申请已提交，等待管理员审核')
-    wrongReturnDialog.value = false
-    await load()
-  } catch (error) {
-    console.error('提交领错归还失败:', error)
-    ElMessage.error('提交失败，请稍后重试')
-  } finally {
-    wrongReturnLoading.value = false
-  }
 }
 
 const load = async () => {
@@ -217,12 +98,6 @@ const canMarkDone = item => {
   const itemStatus = getItemStatus(item)
 
   return auditStatus === 'approved' && !['done', 'completed', 'closed'].includes(itemStatus)
-}
-
-const canClose = item => {
-  const itemStatus = getItemStatus(item)
-
-  return !['done', 'completed', 'closed'].includes(itemStatus)
 }
 
 const markDone = async item => {
@@ -480,34 +355,6 @@ watch(() => route.query.tab, value => {
         </section>
       </el-tab-pane>
     </el-tabs>
-
-    <el-dialog v-model="wrongReturnDialog" title="领错归还申请" width="480px">
-      <p style="margin-bottom: 16px; color: var(--muted);">
-        如果你发现认领的物品并非自己的，可以发起领错归还。管理员审核后会安排重新入库。
-      </p>
-      <el-form :model="wrongReturnForm" label-position="top">
-        <el-form-item label="归还原因">
-          <el-input
-            v-model="wrongReturnForm.reason"
-            type="textarea"
-            :rows="4"
-            placeholder="请详细说明领错的原因，例如：物品相似但细节不符、误认等"
-          />
-        </el-form-item>
-        <el-form-item label="联系电话">
-          <el-input
-            v-model.trim="wrongReturnForm.phone"
-            placeholder="用于管理员联系确认归还事宜"
-          />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="wrongReturnDialog = false">取消</el-button>
-        <el-button type="warning" :loading="wrongReturnLoading" @click="submitWrongReturn">
-          提交归还申请
-        </el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 

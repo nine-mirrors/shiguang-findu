@@ -6,6 +6,7 @@ import ItemCard from '@/components/ItemCard.vue'
 import LineIcon from '@/components/LineIcon.vue'
 import { getCategoriesApi } from '@/api/category'
 import { getItemsApi, getHomeStatisticsApi } from '@/api/item'
+import { normalizeCategories, normalizeItems } from '@/utils/normalizers'
 
 const router = useRouter()
 
@@ -20,13 +21,6 @@ const dashboard = ref({
   locations: [],
   categories: []
 })
-
-function normalizeItems(res) {
-  const payload = res?.data || res
-  const list = payload?.list || payload?.data || payload?.items || payload || []
-
-  return Array.isArray(list) ? list : []
-}
 
 const fallbackCategories = [
   { id: 'campus-card', name: '校园卡', icon: 'file' },
@@ -53,26 +47,6 @@ const latest = computed(() => items.value.slice(0, 6))
 const categories = computed(() => {
   return categoryList.value.length ? categoryList.value : fallbackCategories
 })
-
-function normalizeCategories(res) {
-  const list = res?.data || res || []
-
-  return list.map(item => {
-    if (typeof item === 'string') {
-      return {
-        id: item,
-        name: item,
-        icon: ''
-      }
-    }
-
-    return {
-      id: item.id,
-      name: item.name,
-      icon: item.icon || ''
-    }
-  })
-}
 
 function countByCategory(categoryName) {
   return dashboard.value.categories?.find(item => item.name === categoryName)?.value || 0

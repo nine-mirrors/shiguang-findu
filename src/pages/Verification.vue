@@ -1,11 +1,9 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getMyVerificationApi, submitVerificationApi } from '@/api/verification'
-import { useUserStore } from '@/stores/user'
+import { normalizeVerification } from '@/utils/normalizers'
 import LineIcon from '@/components/LineIcon.vue'
-
-const userStore = useUserStore()
 
 const current = ref({})
 const loading = ref(false)
@@ -33,11 +31,6 @@ const fullRecord = computed(() => {
     return current.value.find(v => v.level === 'full') || null
   }
   return current.value.level === 'full' ? current.value : null
-})
-
-const userLevel = computed(() => {
-  const rec = Array.isArray(current.value) ? current.value[0] : current.value
-  return rec?.verification_level || rec?.verificationLevel || 'none'
 })
 
 const getStatusText = (record) => {
@@ -68,10 +61,6 @@ const canSubmitFull = computed(() => {
   const rec = fullRecord.value
   if (!rec) return true
   return rec.status !== 'pending' && rec.status !== 'approved'
-})
-
-const hasAnyPending = computed(() => {
-  return (basicRecord.value?.status === 'pending') || (fullRecord.value?.status === 'pending')
 })
 
 const hasAllApproved = computed(() => {
@@ -130,10 +119,6 @@ const rules = {
 
 const formRef = ref()
 
-function normalizeVerification(res) {
-  return res?.data || res || {}
-}
-
 function resolveDefaultLevel() {
   if (canSubmitFull.value && basicRecord.value?.status === 'approved') {
     return 'full'
@@ -170,7 +155,7 @@ async function submit() {
     await submitVerificationApi(form)
     ElMessage.success('认证申请已提交')
     await loadVerification()
-  } catch (err) {
+  } catch {
     // 错误已在 request.js 全局处理
   } finally {
     submitting.value = false

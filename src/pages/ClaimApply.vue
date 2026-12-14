@@ -4,12 +4,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getItemDetailApi } from '@/api/item'
 import { createClaimApi } from '@/api/claim'
-import { formatDateTime } from '@/utils/format'
-import { storage } from '@/utils/storage'
+import { resolveStorageUrl } from '@/utils/image'
+import { normalizeItem } from '@/utils/normalizers'
 import PhotoUploader from '@/components/PhotoUploader.vue'
 import LineIcon from '@/components/LineIcon.vue'
 import AppLoading from '@/components/AppLoading.vue'
-import { ElImageViewer } from 'element-plus'
 
 const route = useRoute()
 const router = useRouter()
@@ -36,8 +35,6 @@ const form = reactive({
 
 const itemType = computed(() => item.value?.type || 'found')
 
-const isFoundItem = computed(() => itemType.value === 'found')
-
 const availableClaimTypes = computed(() => {
   const types = [
     { label: '我要认领', value: 'claim' },
@@ -51,53 +48,18 @@ const availableClaimTypes = computed(() => {
   return types
 })
 
-const getFullImageUrl = url => {
-  if (!url) return ''
-  if (/^https?:\/\//.test(url)) return url
-
-  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
-
-  if (url.startsWith('/storage/')) return `${baseURL}${url}`
-  if (url.startsWith('storage/')) return `${baseURL}/${url}`
-
-  return `${baseURL}/storage/${url.startsWith('/') ? url.slice(1) : url}`
-}
-
-const itemImage = computed(() => {
-  let url = ''
-
-  if (item.value?.image) {
-    url = item.value.image
-  } else if (item.value?.image_url) {
-    url = item.value.image_url
-  } else if (Array.isArray(item.value?.images) && item.value.images.length) {
-    const firstImage = item.value.images[0]
-
-    url = typeof firstImage === 'string'
-      ? firstImage
-      : firstImage.image_url || firstImage.url || firstImage.path || ''
-  }
-
-  return getFullImageUrl(url)
-})
-
 const itemImages = computed(() => {
   if (!item.value) return []
 
   if (Array.isArray(item.value.images) && item.value.images.length) {
     return item.value.images.map(img => {
-      if (typeof img === 'string') return getFullImageUrl(img)
-      return getFullImageUrl(img.image_url || img.url || img.path || '')
+      if (typeof img === 'string') return resolveStorageUrl(img)
+      return resolveStorageUrl(img.image_url || img.url || img.path || '')
     }).filter(Boolean)
   }
 
   const singleUrl = item.value.image || item.value.image_url || ''
-  return singleUrl ? [getFullImageUrl(singleUrl)] : []
-})
-
-const itemTime = computed(() => {
-  const raw = item.value?.happenTime || item.value?.happen_time || item.value?.created_at || ''
-  return formatDateTime(raw)
+  return singleUrl ? [resolveStorageUrl(singleUrl)] : []
 })
 
 const itemCategory = computed(() => {
@@ -105,10 +67,6 @@ const itemCategory = computed(() => {
   if (item.value?.category?.name) return item.value.category.name
 
   return item.value?.category_name || '其他'
-})
-
-const storageText = computed(() => {
-  return item.value?.storageCode || item.value?.storage_code || '待审核归档'
 })
 
 const heroTitle = computed(() => {
@@ -191,12 +149,6 @@ const rules = {
       trigger: 'blur'
     }
   ]
-}
-
-const normalizeItem = res => {
-  const payload = res?.data || res
-
-  return payload?.item || payload
 }
 
 const loadItem = async () => {

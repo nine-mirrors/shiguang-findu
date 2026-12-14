@@ -1,9 +1,3 @@
-<script setup>
-import { useRouter } from 'vue-router'
-
-const router = useRouter()
-</script>
-
 <template>
   <div class="network-error container">
     <div class="error-card">

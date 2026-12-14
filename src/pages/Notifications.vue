@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getNotificationsApi, readNotificationApi, readAllNotificationsApi } from '@/api/notification'
 import { formatDateTime } from '@/utils/format'
+import { normalizeNotifications } from '@/utils/normalizers'
 import LineIcon from '@/components/LineIcon.vue'
 
 const router = useRouter()
@@ -18,13 +19,6 @@ const currentNotice = ref(null)
 const unreadCount = computed(() => {
   return list.value.filter(item => isUnread(item)).length
 })
-
-const normalizeNotifications = res => {
-  const payload = res?.data || res
-  const data = payload?.list || payload?.data || payload?.items || payload || []
-
-  return Array.isArray(data) ? data : []
-}
 
 const isUnread = item => {
   if (typeof item.is_read === 'boolean') return !item.is_read
@@ -94,20 +88,6 @@ const toneOf = type => {
 
 const getNoticePayload = item => {
   return item.data || item.extra || item.payload || {}
-}
-
-const getRelatedItemId = item => {
-  const payload = getNoticePayload(item)
-
-  const id = item.item_id || item.itemId || payload.item_id || payload.itemId || ''
-
-  return id
-}
-
-const getRelatedClaimId = item => {
-  const payload = getNoticePayload(item)
-
-  return item.claim_id || item.claimId || payload.claim_id || payload.claimId || ''
 }
 
 const getTargetType = item => {

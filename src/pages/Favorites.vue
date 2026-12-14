@@ -1,24 +1,12 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { getFavoritesApi } from '@/api/favorite'
+import { normalizeFavoriteItems, normalizeFavorites } from '@/utils/normalizers'
 import ItemCard from '@/components/ItemCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
 const items = ref([])
 const loading = ref(false)
-
-const normalizeFavorites = res => {
-  const payload = res?.data || res
-  const list = payload?.list || payload?.data || payload?.items || payload || []
-
-  return Array.isArray(list) ? list : []
-}
-
-const normalizeFavoriteItems = list => {
-  return list
-    .map(item => item.item || item.lost_found_item || item.lostFoundItem || item)
-    .filter(item => item && item.id)
-}
 
 const loadFavorites = async () => {
   loading.value = true

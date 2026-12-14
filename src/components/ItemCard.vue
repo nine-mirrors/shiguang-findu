@@ -6,6 +6,8 @@ import { addFavoriteApi, removeFavoriteApi } from '@/api/favorite'
 import { useUserStore } from '@/stores/user'
 import { storage } from '@/utils/storage'
 import { formatDateTime } from '@/utils/format'
+import { getItemImageUrl } from '@/utils/image'
+import { itemStatusText } from '@/constants/status'
 
 const props = defineProps({
   item: {
@@ -54,35 +56,7 @@ const itemCategory = computed(() => {
   return props.item.category_name || '其他'
 })
 
-const getFullImageUrl = url => {
-  if (!url) return ''
-  if (/^https?:\/\//.test(url)) return url
-
-  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
-
-  if (url.startsWith('/storage/')) return `${baseURL}${url}`
-  if (url.startsWith('storage/')) return `${baseURL}/${url}`
-
-  return `${baseURL}/storage/${url.startsWith('/') ? url.slice(1) : url}`
-}
-
-const itemImage = computed(() => {
-  let url = ''
-
-  if (props.item.image) {
-    url = props.item.image
-  } else if (props.item.image_url) {
-    url = props.item.image_url
-  } else if (Array.isArray(props.item.images) && props.item.images.length) {
-    const firstImage = props.item.images[0]
-
-    url = typeof firstImage === 'string'
-      ? firstImage
-      : firstImage.image_url || firstImage.url || firstImage.path || ''
-  }
-
-  return getFullImageUrl(url?.trim?.() || '')
-})
+const itemImage = computed(() => getItemImageUrl(props.item))
 
 const itemTime = computed(() => {
   const raw = props.item.happenTime || props.item.happen_time || props.item.created_at || ''
@@ -102,23 +76,7 @@ const categoryClass = computed(() => {
   return `icon-${String(itemCategory.value).replace(/\s/g, '')}`
 })
 
-const statusText = computed(() => {
-  const status = props.item.status
-
-  if (['done', 'completed'].includes(status)) {
-    return itemType.value === 'lost' ? '已找回' : '已认领'
-  }
-
-  if (status === 'claiming') {
-    return '认领中'
-  }
-
-  if (status === 'closed') {
-    return '已关闭'
-  }
-
-  return itemType.value === 'lost' ? '寻找中' : '待认领'
-})
+const statusText = computed(() => itemStatusText(props.item.status, itemType.value))
 
 const statusClass = computed(() => {
   return ['done', 'completed'].includes(props.item.status) ? 'status-dot status-done' : 'status-dot status-open'
