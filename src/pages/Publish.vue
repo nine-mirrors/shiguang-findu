@@ -1,13 +1,15 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElRadioButton, ElRadioGroup } from 'element-plus'
 import { getCategoriesApi } from '@/api/category'
 import { createItemApi, getItemDetailApi, updateItemApi, uploadItemImagesApi } from '@/api/item'
 import PhotoUploader from '@/components/PhotoUploader.vue'
 import RetentionBadge from '@/components/RetentionBadge.vue'
 import AppLoading from '@/components/AppLoading.vue'
 import { storage } from '@/utils/storage'
+import { normalizeCategories, normalizeItem } from '@/utils/normalizers'
+import { createPublishForm, VISIBILITY_OPTIONS } from '@/constants/publish'
 
 const props = defineProps({
   editId: {
@@ -30,21 +32,7 @@ const draftSavedAt = ref('')
 
 const DRAFT_KEY = 'publish_draft'
 
-const form = reactive({
-  type: 'lost',
-  name: '',
-  categoryId: '',
-  categoryName: '',
-  location: '',
-  happenTime: '',
-  description: '',
-  contact: '',
-  images: [],
-  imageFiles: [],
-  claimHint: '',
-  retentionDays: 30,
-  isValuable: false
-})
+const form = reactive(createPublishForm())
 
 const fallbackCategories = [
   { id: '校园卡', name: '校园卡' },
@@ -99,7 +87,9 @@ const rules = {
   contact: [
     { required: true, message: '请输入联系方式', trigger: 'blur' }
   ],
-
+  visibility: [
+    { required: true, message: '请选择信息可见范围', trigger: 'change' }
+  ]
 }
 
 const disabledFutureTime = date => {
@@ -159,30 +149,6 @@ const assistText = computed(() => {
   return '信息完整度较高。提交后进入待审核，管理员通过后展示在失物大厅。'
 })
 
-const normalizeCategories = res => {
-  const list = res?.data || res || []
-
-  return list.map(item => {
-    if (typeof item === 'string') {
-      return {
-        id: item,
-        name: item
-      }
-    }
-
-    return {
-      id: item.id,
-      name: item.name
-    }
-  })
-}
-
-const normalizeCreatedItem = res => {
-  const data = res?.data || res || null
-
-  return data?.item || data
-}
-
 const handleTypeChange = type => {
   form.type = type
 }
@@ -194,21 +160,7 @@ const handleCategoryChange = value => {
 }
 
 const reset = (clearDraft = true) => {
-  Object.assign(form, {
-    type: 'lost',
-    name: '',
-    categoryId: '',
-    categoryName: '',
-    location: '',
-    happenTime: '',
-    description: '',
-    contact: '',
-    images: [],
-    imageFiles: [],
-    claimHint: '',
-    retentionDays: 30,
-    isValuable: false
-  })
+  Object.assign(form, createPublishForm())
   draftSavedAt.value = ''
   if (clearDraft) {
     storage.remove(DRAFT_KEY)
@@ -227,6 +179,7 @@ const saveDraft = () => {
     happenTime: form.happenTime,
     description: form.description,
     contact: form.contact,
+    visibility: form.visibility,
     images: form.images,
     claimHint: form.claimHint,
     retentionDays: form.retentionDays,
@@ -261,6 +214,7 @@ const loadDraft = () => {
     happenTime: draft.happenTime || '',
     description: draft.description || '',
     contact: draft.contact || '',
+    visibility: draft.visibility || 'public',
     images: validImages,
     imageFiles: [],
     claimHint: draft.claimHint || '',
@@ -270,13 +224,6 @@ const loadDraft = () => {
   draftSavedAt.value = new Date(draft.savedAt).toLocaleString()
   return true
 }
-
-const hasDraft = computed(() => {
-  const draft = storage.get(DRAFT_KEY, null)
-  if (!draft) return false
-  const ageHours = (Date.now() - (draft.savedAt || 0)) / (1000 * 60 * 60)
-  return ageHours <= 168
-})
 
 const getImageList = () => {
   if (!Array.isArray(form.imageFiles)) {
@@ -337,7 +284,7 @@ const submit = async () => {
     }
 
     const res = await createItemApi(form)
-    const createdItem = normalizeCreatedItem(res)
+    const createdItem = normalizeItem(res)
 
     if (createdItem?.id && getImageList().length) {
       try {
@@ -381,6 +328,7 @@ const loadEditData = async () => {
       happenTime: item.happen_time || item.happenTime || '',
       description: item.description || '',
       contact: item.contact || '',
+      visibility: item.visibility || 'public',
       images: item.images || (item.image_url ? [item.image_url] : []),
       imageFiles: [],
       claimHint: item.claim_hint || item.claimHint || '',
@@ -543,6 +491,22 @@ watch(
               <el-input-number v-model="form.retentionDays" :min="7" :max="90" style="width: 100%" />
             </el-form-item>
           </div>
+
+          <el-form-item label="信息可见范围" prop="visibility">
+            <el-radio-group v-model="form.visibility" class="visibility-group">
+              <el-radio-button
+                v-for="option in VISIBILITY_OPTIONS"
+                :key="option.value"
+                :value="option.value"
+              >
+                {{ option.label }}
+              </el-radio-button>
+            </el-radio-group>
+
+            <p class="visibility-hint">
+              {{ VISIBILITY_OPTIONS.find(option => option.value === form.visibility)?.desc }}
+            </p>
+          </el-form-item>
 
           <div class="two-col">
             <el-form-item label="风险标记">
@@ -719,6 +683,17 @@ watch(
   text-align: right;
   color: var(--muted);
   font-size: 13px;
+}
+
+.visibility-group {
+  width: 100%;
+}
+
+.visibility-hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .preview-panel {

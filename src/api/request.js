@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import { storage } from '@/utils/storage'
+import { useUserStore } from '@/stores/user'
 import router from '@/router'
 
 const request = axios.create({
@@ -15,48 +16,8 @@ const isNetworkError = error => {
   return !error.response || error.code === 'ECONNABORTED' || error.message.includes('Network Error') || error.message.includes('timeout')
 }
 
-/**
- * 公开接口白名单
- *
- * 这些接口不强制携带 token：
- * - 登录
- * - 注册
- * - 发送邮箱验证码
- * - 忘记密码 / 重置密码
- * - 分类列表
- * - 失物招领大厅列表
- * - 失物招领详情
- *
- * 注意：
- * 不要简单用 startsWith('/api/lost-found/items')，
- * 否则 POST /api/lost-found/items 这种需要登录的接口也会被误判成公开接口。
- */
-const publicApis = [
-  { method: 'post', url: '/api/auth/login' },
-  { method: 'post', url: '/api/auth/register' },
-  { method: 'post', url: '/api/auth/send-email-code' },
-  { method: 'post', url: '/api/auth/forgot-password' },
-  { method: 'get', url: '/api/categories' },
-  { method: 'get', url: '/api/lost-found/items' }
-]
-
 const normalizeUrl = url => {
   return String(url || '').split('?')[0]
-}
-
-const isPublicApi = config => {
-  const method = String(config.method || 'get').toLowerCase()
-  const url = normalizeUrl(config.url)
-
-  return publicApis.some(item => {
-    if (item.method !== method) return false
-
-    if (item.url === '/api/lost-found/items') {
-      return url === '/api/lost-found/items' || /^\/api\/lost-found\/items\/[^/]+$/.test(url)
-    }
-
-    return url === item.url
-  })
 }
 
 const getValidationMessage = data => {
@@ -87,6 +48,17 @@ const redirectToForbidden = () => {
   window.location.href = '/403'
 }
 
+const clearAuthState = () => {
+  storage.remove('token')
+  storage.remove('user')
+
+  try {
+    useUserStore().clearAuth()
+  } catch {
+    // Pinia 尚未初始化时只清理本地存储
+  }
+}
+
 request.interceptors.request.use(
   config => {
     const token = storage.get('token', '')
@@ -110,7 +82,7 @@ request.interceptors.response.use(
 
     return response.data
   },
-  error => {
+  async error => {
     if (axios.isCancel(error)) {
       return Promise.reject(error)
     }
@@ -131,8 +103,7 @@ request.interceptors.response.use(
       const isAuthRequest = url === '/api/auth/login' || url === '/api/auth/register' || url.startsWith('/api/auth/')
 
       if (!isAuthRequest) {
-        storage.remove('token')
-        storage.remove('user')
+        await clearAuthState()
         ElMessage.error('登录状态已失效，请重新登录')
         redirectToLogin()
       } else {

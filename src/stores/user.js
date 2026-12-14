@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { loginApi, registerApi, logoutApi } from '@/api/auth'
 import { getUserProfileApi, updateUserProfileApi } from '@/api/user'
+import { normalizeAuthPayload, normalizeUserPayload } from '@/utils/normalizers'
 import { storage } from '@/utils/storage'
 
 export const useUserStore = defineStore('user', () => {
@@ -27,22 +28,6 @@ export const useUserStore = defineStore('user', () => {
       role: value.role || 'student',
       verification_level: value.verification_level || 'none'
     }
-  }
-
-  const normalizeAuthPayload = res => {
-    const payload = res?.data || res
-
-    return {
-      token: payload?.token || '',
-      user: normalizeUser(payload?.user || null)
-    }
-  }
-
-  const normalizeUserPayload = res => {
-    const payload = res?.data || res
-    const currentUser = payload?.user || payload
-
-    return normalizeUser(currentUser)
   }
 
   const setAuth = payload => {
@@ -159,6 +144,7 @@ export const useUserStore = defineStore('user', () => {
     register,
     fetchProfile,
     updateProfile,
+    setUser,
     logout,
     clearAuth
   }

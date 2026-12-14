@@ -1,10 +1,11 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { formatDateTime } from '@/utils/format'
+import { normalizeDashboard } from '@/utils/normalizers'
 import StatCard from '@/components/StatCard.vue'
 import RetentionBadge from '@/components/RetentionBadge.vue'
 import LineIcon from '@/components/LineIcon.vue'
-import AppLoading from '@/components/AppLoading.vue'
 import { getAdminDashboardApi } from '@/api/admin'
 
 const data = ref({
@@ -18,22 +19,6 @@ const data = ref({
   locations: []
 })
 const loading = ref(false)
-
-const normalizeDashboard = res => {
-  const payload = res?.data || res || {}
-
-  // 适配后端可能返回的多种字段名
-  return {
-    total: payload.total || payload['信息总数'] || payload.item_total || 0,
-    pending: payload.pending || payload['待审核'] || payload.item_pending || payload.items_pending || 0,
-    retained: payload.retained || payload['已关闭'] || payload.storage_retained || payload.retained_count || 0,
-    blacklist: payload.blacklist || payload.risk_users || payload.blacklist_count || payload.risk_count || payload['风险用户'] || payload['黑名单'] || 0,
-    claimPending: payload.claimPending || payload.claim_pending || payload.claims_pending || payload['认领待核验'] || 0,
-    todos: payload.todos || payload.admin_todos || payload.today_todos || [],
-    retainedItems: payload.retainedItems || payload.retained_items || payload.storage_items || [],
-    locations: payload.locations || payload.hot_locations || payload.hotLocations || []
-  }
-}
 
 const getStorageCode = item => item.storageCode || item.storage_code || '未入库'
 const getCreatedAt = item => formatDateTime(item.createdAt || item.created_at || '')
